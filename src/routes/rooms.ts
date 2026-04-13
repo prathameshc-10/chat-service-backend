@@ -84,6 +84,47 @@ roomsRouter.post('/', requireAuth, async (req, res) => {
   }
 });
 
+// GET /rooms/dms — get direct message conversations
+roomsRouter.get('/dms', requireAuth, async (req, res) => {
+  const userId = String((req as AuthRequest).user.userId);
+
+  const dmRooms = await prisma.room.findMany({
+    where: {
+      isDirect: true,
+      members: { some: { userId } },
+    },
+    include: {
+      members: {
+        where: { userId: { not: userId } },
+        include: { user: { select: { id: true, username: true, displayName: true, avatarUrl: true, lastSeenAt: true } } },
+      },
+      messages: {
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+        select: { content: true, createdAt: true },
+      },
+    },
+  });
+
+  const dms = dmRooms.map(room => {
+    const peerMember = room.members[0];
+    const lastMsg = room.messages[0];
+    if (!peerMember) return null;
+    return {
+      peer: peerMember.user,
+      roomId: room.id,
+      lastMessage: lastMsg?.content || '',
+      lastTime: lastMsg?.createdAt || room.createdAt,
+      unread: 0,
+    };
+  }).filter(Boolean);
+
+  // Sort DMs so the most recently active ones appear first
+  dms.sort((a, b) => new Date(b!.lastTime).getTime() - new Date(a!.lastTime).getTime());
+
+  return res.json(dms);
+});
+
 // GET /rooms/:roomId — get a single room
 roomsRouter.get('/:roomId', requireAuth, async (req, res) => {
   const userId = String((req as AuthRequest).user.userId);
